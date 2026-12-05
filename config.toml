@@ -1,0 +1,38 @@
+# Coffee Tally List Configuration
+# Edit these values to customize your setup
+
+[coffee_types]
+names = ["Espresso", "Cafe Creme", "Cappuccino", "Latte Macchiato"]
+
+[default_list]
+name = "My Office"
+
+[prices]
+# Leave empty string "" to disable pricing for a coffee type
+Espresso = 2.50
+Cafe Creme = 1.50
+Cappuccino = 3.00
+Latte Macchiato = 3.50
+
+# Coffee Lists Configuration - Array of lists
+[[list]]
+name = "Alice's Team"
+
+[[list]]
+name = "Bob's Team"
+
+[[list]]
+name = "Charlie's Department"
+
+[[list]]
+name = "Dave's Crew"
+
+[[list]]
+name = "Eva's Squad"
+    "Alice's Team",
+    "Bob's Team",
+    "Charlie's Department",
+    "Dave's Crew",
+    "Eva's Squad"
+]
+

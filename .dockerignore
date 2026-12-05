@@ -1,0 +1,39 @@
+# Git
+.git
+.gitignore
+.gitattributes
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+.env
+.venv/
+venv/
+env/
+.venv-cache
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+pytest_cache/
+
+# Data files
+.coffee.db
+.test.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db

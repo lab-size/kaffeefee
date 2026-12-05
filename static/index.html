@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+    <title>Kaffeeliste - Coffee Tally</title>
+    <style>
+        :root {
+            /* Light mode colors */
+            --bg-primary: #f8fafc;
+            --bg-secondary: #ffffff;
+            --bg-card: #ffffff;
+            --text-primary: #1e293b;
+            --text-secondary: #64748b;
+            --accent: #3b82f6;
+            --accent-hover: #2563eb;
+            --success: #10b981;
+            --danger: #ef4444;
+            --warning: #f59e0b;
+            --border: #e2e8f0;
+            --shadow: 0 1px 3px rgba(0,0,0,0.1);
+            --radius: 12px;
+        }
+
+        @media (prefers-color-scheme: dark) {
+            :root {
+                /* Dark mode colors */
+                --bg-primary: #0f172a;
+                --bg-secondary: #1e293b;
+                --bg-card: #1e293b;
+                --text-primary: #f1f5f9;
+                --text-secondary: #94a3b8;
+                --accent: #60a5fa;
+                --accent-hover: #93c5fd;
+                --success: #34d399;
+                --danger: #f87171;
+                --warning: #fbbf24;
+                --border: #334155;
+                --shadow: 0 1px 3px rgba(0,0,0,0.3);
+            }
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+            background-color: var(--bg-primary);
+            color: var(--text-primary);
+            line-height: 1.6;
+            padding: 1rem;
+            min-height: 100vh;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 2rem;
+            padding-top: 1rem;
+        }
+
+        .header h1 {
+            font-size: 2rem;
+            font-weight: 700;
+            color: var(--text-primary);
+            margin-bottom: 0.5rem;
+        }
+
+        .header p {
+            color: var(--text-secondary);
+            font-size: 1rem;
+        }
+
+        .lists-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+            gap: 1.5rem;
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+
+        .list-card {
+            background: var(--bg-card);
+            border-radius: var(--radius);
+            padding: 1.5rem;
+            box-shadow: var(--shadow);
+            border: 1px solid var(--border);
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+
+        .list-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 6px rgba(0,0,0,0.15);
+        }
+
+        .list-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+            padding-bottom: 1rem;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .list-title {
+            font-size: 1.5rem;
+            font-weight: 600;
+            color: var(--text-primary);
+            word-break: break-word;
+        }
+
+        .list-actions {
+            display: flex;
+            gap: 0.5rem;
+        }
+
+        .btn-icon {
+            background: none;
+            border: none;
+            cursor: pointer;
+            padding: 0.4rem;
+            border-radius: 8px;
+            transition: background-color 0.2s ease;
+            color: var(--text-secondary);
+        }
+
+        .btn-icon:hover {
+            background-color: var(--border);
+            color: var(--text-primary);
+        }
+
+        .coffee-row {
+            display: flex;
+            align-items: center;
+            padding: 0.8rem 0;
+            border-bottom: 1px solid var(--border);
+            gap: 0.8rem;
+        }
+
+        .coffee-row:last-child {
+            border-bottom: none;
+        }
+
+        .coffee-name {
+            flex: 1;
+            font-weight: 500;
+            color: var(--text-primary);
+            text-align: left;
+        }
+
+        .coffee-count {
+            min-width: 4rem;
+            text-align: right;
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: var(--text-primary);
+        }
+
+        .coffee-cost {
+            min-width: 6rem;
+            text-align: right;
+            font-size: 0.9rem;
+            color: var(--text-secondary);
+        }
+
+        .total-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding-top: 1rem;
+            margin-top: 0.5rem;
+            border-top: 2px solid var(--border);
+        }
+
+        .total-label {
+            font-weight: 600;
+            color: var(--text-secondary);
+        }
+
+        .total-count {
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: var(--accent);
+        }
+
+        /* Action buttons */
+        .btn-add {
+            width: 100%;
+            padding: 0.75rem;
+            border: none;
+            border-radius: var(--radius);
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            margin-top: auto;
+        }
+
+        .btn-add:active {
+            transform: scale(0.98);
+        }
+
+        .btn-add-esp { background-color: #ef4444; color: white; }
+        .btn-add-cafe { background-color: #f59e0b; color: white; }
+        .btn-add-cap { background-color: #3b82f6; color: white; }
+        .btn-add-latte { background-color: #10b981; color: white; }
+
+        .btn-add:hover { opacity: 0.9; transform: scale(1.01); }
+        .btn-add:active { transform: scale(0.98); }
+
+        .btn-reset {
+            background-color: var(--danger);
+            color: white;
+            padding: 0.5rem 0.75rem;
+            border: none;
+            border-radius: 8px;
+            font-size: 0.85rem;
+            cursor: pointer;
+            margin-top: 1rem;
+            width: 100%;
+        }
+
+        .btn-reset:hover { background-color: #dc2626; }
+
+        /* Modal styles */
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-color: rgba(0,0,0,0.5);
+            display: none;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+            padding: 1rem;
+        }
+
+        .modal-overlay.active {
+            display: flex;
+        }
+
+        .modal {
+            background: var(--bg-card);
+            border-radius: var(--radius);
+            padding: 2rem;
+            max-width: 500px;
+            width: 100%;
+            max-height: 90vh;
+            overflow-y: auto;
+        }
+
+        .modal h2 {
+            margin-bottom: 1rem;
+            color: var(--text-primary);
+        }
+
+        .form-group {
+            margin-bottom: 1.5rem;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 0.5rem;
+            font-weight: 600;
+            color: var(--text-primary);
+        }
+
+        .form-group input {
+            width: 100%;
+            padding: 0.75rem;
+            border: 2px solid var(--border);
+            border-radius: 8px;
+            font-size: 1rem;
+            background: var(--bg-secondary);
+            color: var(--text-primary);
+        }
+
+        .form-group input:focus {
+            outline: none;
+            border-color: var(--accent);
+        }
+
+        .modal-actions {
+            display: flex;
+            gap: 1rem;
+            margin-top: 1.5rem;
+        }
+
+        .btn-primary {
+            background-color: var(--accent);
+            color: white;
+            border: none;
+            padding: 0.75rem 1.5rem;
+            border-radius: 8px;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            flex: 1;
+        }
+
+        .btn-primary:hover { background-color: var(--accent-hover); }
+
+        .btn-secondary {
+            background-color: var(--border);
+            color: var(--text-primary);
+            border: none;
+            padding: 0.75rem 1.5rem;
+            border-radius: 8px;
+            font-size: 1rem;
+            cursor: pointer;
+            flex: 1;
+        }
+
+        .btn-secondary:hover { background-color: #cbd5e1; }
+
+        .modal-content {
+            margin-bottom: 1.5rem;
+        }
+
+        .export-info {
+            background-color: var(--bg-primary);
+            padding: 1rem;
+            border-radius: 8px;
+            margin-bottom: 1rem;
+            border-left: 4px solid var(--warning);
+        }
+
+        .export-info p {
+            color: var(--text-secondary);
+            font-size: 0.9rem;
+        }
+
+        .modal-title {
+            font-size: 2rem;
+            margin-bottom: 1rem;
+        }
+
+        /* Toast notifications */
+        .toast-container {
+            position: fixed;
+            bottom: 1rem;
+            right: 1rem;
+            z-index: 2000;
+        }
+
+        .toast {
+            background: var(--bg-card);
+            border-radius: 8px;
+            padding: 1rem 1.5rem;
+            margin-top: 0.5rem;
+            box-shadow: var(--shadow);
+            border-left: 4px solid var(--accent);
+            animation: slideIn 0.3s ease;
+            min-width: 250px;
+        }
+
+        .toast.success { border-color: var(--success); }
+        .toast.error { border-color: var(--danger); }
+
+        @keyframes slideIn {
+            from { transform: translateX(100%); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+
+        /* Loading spinner */
+        .spinner {
+            width: 20px;
+            height: 20px;
+            border: 3px solid var(--border);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            display: inline-block;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        /* Responsive adjustments */
+        @media (max-width: 480px) {
+            .header h1 { font-size: 1.5rem; }
+            .lists-grid { grid-template-columns: 1fr; }
+            .list-card { padding: 1rem; }
+            .coffee-name { font-size: 0.95rem; }
+            .coffee-count, .coffee-cost { font-size: 0.95rem; }
+        }
+
+        /* Animations for tally changes */
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.7; }
+        }
+
+        .coffee-count.changed {
+            animation: pulse 0.3s ease;
+            color: var(--accent);
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>Kaffeeliste ☕</h1>
+        <p>Tap the button for each coffee you drink</p>
+    </div>
+
+    <div id="lists-container" class="lists-grid"></div>
+
+    <!-- Export Modal -->
+    <div class="modal-overlay" id="exportModal">
+        <div class="modal">
+            <h2 class="modal-title">CSV Export</h2>
+            <div class="modal-content">
+                <p id="export-desc"></p>
+            </div>
+            <div class="modal-actions">
+                <button class="btn-primary" id="downloadBtn">Download CSV</button>
+                <button class="btn-secondary" id="cancelExportBtn">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Reset Modal -->
+    <div class="modal-overlay" id="resetModal">
+        <div class="modal">
+            <h2 class="modal-title" id="resetTitle"></h2>
+            <p id="reset-desc"></p>
+            <div class="modal-actions">
+                <button class="btn-primary" id="confirmResetBtn">Reset List</button>
+                <button class="btn-secondary" id="cancelResetBtn">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Container -->
+    <div class="toast-container" id="toastContainer"></div>
+
+    <script>
+        // API Base URL - can be overridden for testing/proxy setups
+        const API_BASE = window.location.origin + '/api';
+
+        // Coffee type mapping (German translations)
+        const COFFEE_TYPES = {
+            'Espresso': { name: 'Espresso', de: 'Espresso' },
+            'Cafe Creme': { name: 'Café Crème', de: 'Kaffee mit Sahne' },
+            'Cappuccino': { name: 'Cappuccino', de: 'Cappuccino' },
+            'Latte Macchiato': { name: 'Latte Macchiato', de: 'Latte Macchiato' }
+        };
+
+        // State management
+        let currentListId = null;
+        let allLists = [];
+
+        // Fetch all lists on load
+        async function fetchLists() {
+            try {
+                const response = await fetch(`${API_BASE}/lists`);
+                const data = await response.json();
+                allLists = data.lists || [];
+                renderLists();
+            } catch (error) {
+                console.error('Failed to fetch lists:', error);
+                showToast('Fehler beim Laden der Listen', 'error');
+            }
+        }
+
+        // Render all lists
+        function renderLists() {
+            const container = document.getElementById('lists-container');
+            container.innerHTML = allLists.map(list => `
+                <div class="list-card" id="list-${list.id}">
+                    <div class="list-header">
+                        <span class="list-title">${escapeHtml(list.name)}</span>
+                        <div class="list-actions">
+                            <button class="btn-icon" onclick="showExportModal(${list.id})" title="CSV exportieren">
+                                📥
+                            </button>
+                            <button class="btn-icon" onclick="showResetModal(${list.id})" title="Liste zurücksetzen">
+                                🔄
+                            </button>
+                        </div>
+                    </div>
+
+                    ${['Espresso', 'Cafe Creme', 'Cappuccino', 'Latte Macchiato'].map(coffee => {
+                        const data = COFFEE_TYPES[coffee];
+                        return `
+                            <div class="coffee-row">
+                                <span class="coffee-name">${data.name}</span>
+                                <span class="coffee-count" id="count-${list.id}-${coffee}">${getCount(${list.id}, '${coffee}')}</span>
+                                ${PRICES[coffee] ? `<span class="coffee-cost">${PRICES[coffee]}</span>` : ''}
+                            </div>
+                        `;
+                    }).join('')}
+
+                    <div class="total-row">
+                        <span class="total-label">Gesamt:</span>
+                        <span class="total-count" id="total-${list.id}">${getTotal(list.id)}</span>
+                    </div>
+
+                    <button class="btn-add btn-add-esp" onclick="increment(${list.id}, 'Espresso')">
+                        ☕ Espresso hinzufügen
+                    </button>
+                </div>
+            `).join('');
+
+            // Add global reset button to each card (for easy access)
+            const buttons = container.querySelectorAll('.btn-reset');
+            buttons.forEach(btn => {
+                if (!btn) {
+                    allLists.forEach(list => {
+                        const card = document.getElementById(`list-${list.id}`);
+                        if (card) {
+                            const resetBtn = document.createElement('button');
+                            resetBtn.className = 'btn-reset';
+                            resetBtn.textContent = 'Liste zurücksetzen';
+                            resetBtn.onclick = () => showResetModal(list.id);
+                            card.appendChild(resetBtn);
+                        }
+                    });
+                }
+            });
+        }
+
+        // Increment coffee count
+        async function increment(listId, coffeeType) {
+            try {
+                const response = await fetch(`${API_BASE}/lists/${listId}/coffees/${coffeeType}/increment`, {
+                    method: 'POST'
+                });
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.detail || 'Fehler beim Hinzufügen');
+                }
+
+                showToast(`+1 ${COFFEE_TYPES[coffeeType].name}`, 'success');
+
+                // Optimistic update
+                const countEl = document.getElementById(`count-${listId}-${coffeeType}`);
+                if (countEl) {
+                    let current = parseInt(countEl.textContent) || 0;
+                    countEl.textContent = current + 1;
+                    countEl.classList.add('changed');
+                    setTimeout(() => countEl.classList.remove('changed'), 300);
+                }
+
+                // Update total
+                updateTotal(listId);
+
+            } catch (error) {
+                console.error(error);
+                showToast(error.message || 'Fehler beim Hinzufügen', 'error');
+            }
+        }
+
+        // Decrement coffee count (undo)
+        async function decrement(listId, coffeeType) {
+            try {
+                const response = await fetch(`${API_BASE}/lists/${listId}/coffees/${coffeeType}/decrement`, {
+                    method: 'POST'
+                });
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.detail || 'Fehler beim Entfernen');
+                }
+
+                showToast(`-1 ${COFFEE_TYPES[coffeeType].name}`, 'success');
+
+                // Optimistic update
+                const countEl = document.getElementById(`count-${listId}-${coffeeType}`);
+                if (countEl) {
+                    let current = parseInt(countEl.textContent) || 0;
+                    if (current > 0) {
+                        countEl.textContent = current - 1;
+                    }
+                }
+
+                updateTotal(listId);
+
+            } catch (error) {
+                console.error(error);
+                showToast(error.message || 'Fehler beim Entfernen', 'error');
+            }
+        }
+
+        // Get current count for a coffee type
+        function getCount(listId, coffeeType) {
+            const countEl = document.getElementById(`count-${listId}-${coffeeType}`);
+            return countEl ? parseInt(countEl.textContent) || 0 : 0;
+        }
+
+        // Get total count for a list
+        function getTotal(listId) {
+            let total = 0;
+            ['Espresso', 'Cafe Creme', 'Cappuccino', 'Latte Macchiato'].forEach(coffee => {
+                total += getCount(listId, coffee);
+            });
+            return total;
+        }
+
+        // Update total display
+        function updateTotal(listId) {
+            const totalEl = document.getElementById(`total-${listId}`);
+            if (totalEl) {
+                const countEl = document.getElementById(`count-${listId}-Espresso`);
+                let espressoCount = parseInt(countEl.textContent) || 0;
+
+                // Recalculate all counts
+                ['Espresso', 'Cafe Creme', 'Cappuccino', 'Latte Macchiato'].forEach(coffee => {
+                    const countEl = document.getElementById(`count-${listId}-${coffee}`);
+                    espressoCount += parseInt(countEl.textContent) || 0;
+                });
+
+                totalEl.textContent = espressoCount;
+            }
+        }
+
+        // Escape HTML to prevent XSS
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        // Show toast notification
+        function showToast(message, type = 'success') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            toast.className = `toast ${type}`;
+            toast.textContent = message;
+
+            container.appendChild(toast);
+
+            setTimeout(() => {
+                toast.style.animation = 'slideIn 0.3s ease reverse';
+                setTimeout(() => toast.remove(), 300);
+            }, 2000);
+        }
+
+        // Show export modal
+        function showExportModal(listId) {
+            currentListId = listId;
+
+            // Fetch total for display
+            const totalCountElement = document.getElementById(`total-${listId}`);
+            const totalCount = totalCountElement ? parseInt(totalCountElement.textContent) || 0 : 0;
+
+            const modal = document.getElementById('exportModal');
+            const desc = document.getElementById('export-desc');
+
+            desc.innerHTML = `
+                <strong>Liste:</strong> ${escapeHtml(allLists.find(l => l.id === listId)?.name || '')}<br>
+                <strong>Gesamtbecher:</strong> ${totalCount}
+            `;
+
+            modal.classList.add('active');
+        }
+
+        // Show reset modal
+        function showResetModal(listId) {
+            const modal = document.getElementById('resetModal');
+            const title = document.getElementById('resetTitle');
+            const desc = document.getElementById('reset-desc');
+
+            const list = allLists.find(l => l.id === listId);
+            if (list) {
+                title.textContent = `Zurücksetzen: ${escapeHtml(list.name)}`;
+                desc.innerHTML = `Sind Sie sicher, dass Sie die gesamte Liste zurücksetzen möchten?<br><br>Vorher werden alle Daten exportiert.<br><strong>Dies kann nicht rückgängig gemacht werden.</strong>`;
+
+                // Set up confirm button
+                document.getElementById('confirmResetBtn').onclick = async () => {
+                    if (!currentListId) return;
+
+                    modal.classList.remove('active');
+
+                    try {
+                        const response = await fetch(`${API_BASE}/lists/${currentListId}/reset`, {
+                            method: 'POST'
+                        });
+
+                        if (response.ok) {
+                            showToast('Liste wurde zurückgesetzt', 'success');
+                            fetchLists(); // Reload all lists
+                        } else {
+                            const error = await response.json();
+                            throw new Error(error.detail || 'Fehler beim Zurücksetzen');
+                        }
+                    } catch (error) {
+                        console.error(error);
+                        showToast(error.message || 'Fehler beim Zurücksetzen', 'error');
+                        modal.classList.add('active');
+                    }
+                };
+            }
+
+            modal.classList.add('active');
+        }
+
+        // Close export modal
+        function closeExportModal() {
+            document.getElementById('exportModal').classList.remove('active');
+            currentListId = null;
+        }
+
+        // Close reset modal
+        function closeResetModal() {
+            document.getElementById('resetModal').classList.remove('active');
+        }
+
+        // Download CSV
+        async function downloadCSV() {
+            if (!currentListId) return;
+
+            try {
+                const response = await fetch(`${API_BASE}/lists/${currentListId}/export.csv`);
+                const blob = await response.blob();
+
+                const filename = `kaffeeliste_${currentListId}_${Date.now()}.csv`;
+                const url = window.URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                window.URL.revokeObjectURL(url);
+
+                showToast('CSV erfolgreich exportiert', 'success');
+                closeExportModal();
+            } catch (error) {
+                console.error(error);
+                showToast('Fehler beim Exportieren', 'error');
+            }
+        }
+
+        // Initialize app
+        document.addEventListener('DOMContentLoaded', () => {
+            fetchLists();
+
+            // Set up modal event listeners
+            document.getElementById('cancelExportBtn').onclick = closeExportModal;
+            document.getElementById('downloadBtn').onclick = downloadCSV;
+            document.getElementById('cancelResetBtn').onclick = closeResetModal;
+        });
+
+        // Polling for updates (every 5 seconds)
+        setInterval(fetchLists, 5000);
+    </script>
+</body>
+</html>
