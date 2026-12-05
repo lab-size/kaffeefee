@@ -5,9 +5,17 @@ Provides REST endpoints for managing coffee consumption tallies.
 """
 
 import asyncio
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+
+# Determine project root based on where this script is located
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Add project root to sys.path for imports
+import sys
+sys.path.insert(0, str(BASE_DIR))
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
