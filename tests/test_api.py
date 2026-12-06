@@ -24,26 +24,9 @@ def setup_test_client_and_db():
     """Set up test client and database once per session."""
     sys.path.insert(0, str(Path(__file__).parent.parent / "backend"))
 
-    # Remove any existing test database
     db_path = ".test.db"
     if os.path.exists(db_path):
         os.remove(db_path)
-
-    # Initialize fresh database with raw SQL (no SQLAlchemy in tests)
-    conn = sqlite3.connect(db_path)
-    cursor = conn.cursor()
-
-    # Create tables
-    cursor.execute("CREATE TABLE lists (id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL)")
-    cursor.execute("CREATE TABLE tally_events (id INTEGER PRIMARY KEY, list_id INTEGER, coffee_type TEXT NOT NULL, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP)")
-    cursor.execute("CREATE INDEX idx_events_list ON tally_events(list_id)")
-
-    # Create default test lists (use f-strings since ? placeholders don't work in sqlite3)
-    for name in ["Test List A", "Test List B"]:
-        cursor.execute("INSERT OR IGNORE INTO lists (name) VALUES (?)", (name,))
-
-    conn.commit()
-    conn.close()
 
     from main import app as test_app
     from fastapi.testclient import TestClient as TC
@@ -53,10 +36,10 @@ def setup_test_client_and_db():
 
     global client
     client = TC(app)
+    from main import create_default_lists
+    create_default_lists()
     yield
 
-    # Cleanup after session - this runs once at the end
-    db_path = ".test.db"
     if os.path.exists(db_path):
         os.remove(db_path)
 
@@ -64,23 +47,17 @@ def setup_test_client_and_db():
 @pytest.fixture(autouse=True)
 def reset_test_database(setup_test_client_and_db):
     """Keep list and tally state isolated between tests."""
+    from main import create_default_lists
+    create_default_lists()
+
     db_path = ".test.db"
     conn = sqlite3.connect(db_path)
     cursor = conn.cursor()
     cursor.execute("DELETE FROM tally_events")
     cursor.execute("DELETE FROM users")
-    cursor.execute("DELETE FROM lists")
     cursor.execute(
         "INSERT INTO users (id, name, email) VALUES (?, ?, ?)",
         (1, "Test User", "test@example.com"),
-    )
-    cursor.execute(
-        "INSERT INTO lists (id, name) VALUES (?, ?)",
-        (1, "Test List A"),
-    )
-    cursor.execute(
-        "INSERT INTO lists (id, name) VALUES (?, ?)",
-        (2, "Test List B"),
     )
     conn.commit()
     conn.close()
@@ -102,63 +79,69 @@ class TestListCreation:
         assert response.status_code == 200
         data = response.json()
         assert "lists" in data
-        assert data["prices"]["Espresso"] == 2.5
-        # Should have at least the default list from config
-        assert len(data["lists"]) >= 1
+        machines = {item["name"]: item for item in data["lists"]}
+        assert machines["Coffee Machine 1"]["prices"]["Espresso"] == 2.5
+        assert machines["Coffee Machine 2"]["prices"]["Espresso"] == 2.75
+        assert "prices" not in data
 
-    def test_existing_database_is_migrated_without_losing_tallies(self):
-        conn = sqlite3.connect(".test.db")
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(tally_events)")}
-        assert "user_id" in columns
-        conn.execute(
-            "INSERT INTO tally_events (list_id, coffee_type) VALUES (?, ?)",
-            (1, "Espresso"),
-        )
-        conn.commit()
-        conn.close()
+    def test_each_machine_has_its_own_coffee_types_and_prices(self):
+        response = client.get("/api/lists")
+        machines = {item["name"]: item for item in response.json()["lists"]}
 
-        list_response = client.get("/api/lists/1")
-        assert list_response.status_code == 200
-        list_data = list_response.json()
-        assert list_data["coffee_counts"]["Espresso"] == 1
-        assert list_data["coffee_counts_by_user"]["Espresso"] == []
-
-    def test_machine_configuration_removes_old_lists_and_their_tallies(self):
-        conn = sqlite3.connect(".test.db")
-        conn.execute("DELETE FROM tally_events")
-        conn.execute("DELETE FROM lists")
-        legacy_names = [
-            "My Office",
-            "Alice's Team",
-            "Bob's Team",
-            "Charlie's Department",
-            "Dave's Crew",
-            "Eva's Squad",
+        assert machines["Coffee Machine 1"]["coffee_types"] == [
+            "Espresso",
+            "Cafe Creme",
+            "Cappuccino",
+            "Latte Macchiato",
         ]
-        conn.executemany(
-            "INSERT INTO lists (id, name) VALUES (?, ?)",
-            enumerate(legacy_names, start=1),
+        assert machines["Coffee Machine 2"]["coffee_types"] == [
+            "Espresso",
+            "Cappuccino",
+        ]
+        assert machines["Coffee Machine 3"]["coffee_types"] == [
+            "Cafe Creme",
+            "Latte Macchiato",
+        ]
+        assert machines["Coffee Machine 2"]["prices"] == {
+            "Espresso": 2.75,
+            "Cappuccino": 3.25,
+        }
+
+    def test_old_database_is_recreated_for_machine_keys(self):
+        conn = sqlite3.connect(".test.db")
+        conn.execute("DROP TABLE tally_events")
+        conn.execute("DROP TABLE lists")
+        conn.execute(
+            "CREATE TABLE lists (id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL)"
         )
         conn.execute(
-            "INSERT INTO tally_events (list_id, user_id, coffee_type) VALUES (?, ?, ?)",
-            (5, 1, "Espresso"),
+            "CREATE TABLE tally_events (id INTEGER PRIMARY KEY, list_id INTEGER, coffee_type TEXT NOT NULL)"
+        )
+        conn.execute("INSERT INTO lists (name) VALUES ('Old List')")
+        conn.execute(
+            "INSERT INTO tally_events (list_id, coffee_type) VALUES (1, 'Espresso')"
         )
         conn.commit()
         conn.close()
 
-        from main import create_default_lists
+        from main import create_default_lists, init_db
+        init_db()
         create_default_lists()
 
-        data = client.get("/api/lists").json()
-        assert {item["name"] for item in data["lists"]} == {
+        conn = sqlite3.connect(".test.db")
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(lists)")}
+        machine_names = {
+            row[0] for row in conn.execute("SELECT name FROM lists")
+        }
+        event_count = conn.execute("SELECT COUNT(*) FROM tally_events").fetchone()[0]
+        conn.close()
+        assert "machine_key" in columns
+        assert machine_names == {
             "Coffee Machine 1",
             "Coffee Machine 2",
             "Coffee Machine 3",
         }
-        assert all(item["total_cups"] == 0 for item in data["lists"])
-        assert client.get("/api/users").json()["users"] == [
-            {"id": 1, "name": "Test User"}
-        ]
+        assert event_count == 0
 
     def test_favicon(self):
         response = client.get("/favicon.svg")
@@ -269,6 +252,23 @@ class TestIncrement:
         )
 
         assert response.status_code == 400
+
+    def test_increment_rejects_coffee_type_not_available_on_machine(self):
+        response = client.post(
+            "/api/lists/2/coffees/Cafe%20Creme/increment",
+            json={"user_id": 1},
+        )
+        assert response.status_code == 400
+
+    def test_machine_price_is_used_for_tally_cost(self):
+        response = client.post(
+            "/api/lists/2/coffees/Espresso/increment",
+            json={"user_id": 1},
+        )
+        assert response.status_code == 200
+
+        list_data = client.get("/api/lists/2").json()
+        assert list_data["total_cost"] == 2.75
 
 
 class TestDecrement:
@@ -427,6 +427,9 @@ class TestRename:
 
         assert response.status_code == 200
         assert response.json()["name"] == "Renamed List"
+        renamed_list = client.get(f"/api/lists/{list_id}").json()
+        assert renamed_list["coffee_types"][0] == "Espresso"
+        assert renamed_list["prices"]["Espresso"] == 2.5
 
     def test_rename_duplicate_name(self):
         """Test that renaming to an existing name returns 409."""
