@@ -254,7 +254,7 @@
             font-weight: 600;
             cursor: pointer;
             transition: all 0.2s ease;
-            margin-top: auto;
+            margin-top: 0.75rem;
         }
 
         .btn-add:active {
@@ -267,10 +267,9 @@
             opacity: 0.45;
         }
 
-        .btn-add-esp { background-color: #ef4444; color: white; }
-        .btn-add-cafe { background-color: #f59e0b; color: white; }
-        .btn-add-cap { background-color: #3b82f6; color: white; }
-        .btn-add-latte { background-color: #10b981; color: white; }
+        .machine-blue .btn-add { background-color: #2563eb; color: white; }
+        .machine-light-blue .btn-add { background-color: #7dd3fc; color: #0c4a6e; }
+        .machine-turquoise .btn-add { background-color: #0d9488; color: white; }
 
         .btn-add:hover { opacity: 0.9; transform: scale(1.01); }
         .btn-add:active { transform: scale(0.98); }
@@ -598,8 +597,8 @@
         // Render all lists
         function renderLists() {
             const container = document.getElementById('lists-container');
-            container.innerHTML = allLists.map(list => `
-                <div class="list-card" id="list-${list.id}">
+            container.innerHTML = allLists.map((list, index) => `
+                <div class="list-card ${['machine-blue', 'machine-light-blue', 'machine-turquoise'][index % 3]}" id="list-${list.id}">
                     <div class="list-header">
                         <span class="list-title">${escapeHtml(list.name)}</span>
                         <div class="list-actions">
@@ -633,7 +632,7 @@
                     </div>
 
                     ${(list.coffee_types || []).map((coffee, index) => `
-                        <button class="btn-add btn-add-esp" data-action="increment" data-list-id="${list.id}" data-coffee-index="${index}" ${currentUserId ? '' : 'disabled'}>
+                        <button class="btn-add" data-action="increment" data-list-id="${list.id}" data-coffee-index="${index}" ${currentUserId ? '' : 'disabled'}>
                             ☕ ${escapeHtml(coffeeLabel(coffee))} hinzufügen
                         </button>
                     `).join('')}
