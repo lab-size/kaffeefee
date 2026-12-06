@@ -5,6 +5,7 @@ Uses only the standard library, no external dependencies.
 """
 
 import sqlite3
+import json
 import sys
 import time
 from urllib.request import urlopen, Request
@@ -16,17 +17,18 @@ API_URL = "http://localhost:8000"
 def make_request(method, path, json_data=None):
     """Make an API request."""
     url = f"{API_URL}{path}"
-    req = Request(url)
-    if method.upper() != "GET":
-        req.data = b""
-        if json_data:
-            req.data = f"application/json".encode()
+    data = None
+    headers = {}
+    if json_data is not None:
+        data = json.dumps(json_data).encode("utf-8") if isinstance(json_data, dict) else json_data.encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = Request(url, data=data, headers=headers, method=method.upper())
 
     try:
         with urlopen(req, timeout=10) as response:
-            return int(response.status), response.read().decode("utf-8")[:200]
+            return int(response.status), response.read().decode("utf-8")
     except HTTPError as e:
-        return e.code, e.reason
+        return e.code, e.read().decode("utf-8")
 
 
 def print_success(message):
@@ -77,6 +79,24 @@ def main():
         print("Server did not become ready in time")
         return 1
 
+    status, body = make_request("GET", "/api/users")
+    if status != 200:
+        print("Could not load users")
+        return 1
+    users = json.loads(body)["users"]
+    if users:
+        test_user_id = users[0]["id"]
+    else:
+        status, body = make_request(
+            "POST",
+            "/api/users",
+            {"name": "Test Runner", "email": "test-runner@example.com"},
+        )
+        if status != 201:
+            print(f"Could not create test user: {body}")
+            return 1
+        test_user_id = json.loads(body)["id"]
+
     # Clean up test database
     test_db = ".test.db"
     if __name__ == "__main__":
@@ -110,7 +130,11 @@ def main():
 
     # Test 4: Increment coffee
     print("\n3. Increment Coffee")
-    status, body = make_request("POST", "/api/lists/1/coffees/Espresso/increment")
+    status, body = make_request(
+        "POST",
+        "/api/lists/1/coffees/Espresso/increment",
+        {"user_id": test_user_id},
+    )
     assert_ = lambda cond: results.assert_(cond, "Increment returns success")
     assert_(status == 200, "Status is 200")
 
@@ -126,23 +150,35 @@ def main():
     # Test 5: Increment all types
     print("\n4. Increment All Coffee Types")
     for coffee_type in ['Espresso', 'Cafe Creme', 'Cappuccino', 'Latte Macchiato']:
-        status, body = make_request("POST", f"/api/lists/1/coffees/{coffee_type}/increment")
+        status, body = make_request(
+            "POST",
+            f"/api/lists/1/coffees/{coffee_type}/increment",
+            {"user_id": test_user_id},
+        )
         assert_ = lambda ct: results.assert_(ct == 200, f"Increment {ct} works"), coffee_type
 
     # Test 6: Decrement coffee (undo)
     print("\n5. Decrement Coffee (Undo)")
-    status, body = make_request("POST", "/api/lists/1/coffees/Espresso/decrement")
+    status, body = make_request(
+        "POST",
+        "/api/lists/1/coffees/Espresso/decrement",
+        {"user_id": test_user_id},
+    )
     assert_ = lambda cond: results.assert_(cond, "Decrement returns success")
     assert_(status == 200, "Status is 200")
 
     # Test 7: Decrement when no tallies (should fail)
     print("\n6. Decrement with No Tallies")
-    status, body = make_request("POST", "/api/lists/1/coffees/Espresso/decrement")
+    status, body = make_request(
+        "POST",
+        "/api/lists/1/coffees/Espresso/decrement",
+        {"user_id": test_user_id},
+    )
     assert_ = lambda cond: results.assert_(cond, "Decrement fails gracefully"), "Should return error when no tallies"
 
     # Test 8: Rename list
     print("\n7. Rename List")
-    status, body = make_request("PUT", "/api/lists/1", json_data='{"name": "Renamed List"}')
+    status, body = make_request("PUT", "/api/lists/1", json_data={"name": "Renamed List"})
     assert_ = lambda cond: results.assert_(cond, "Rename list works")
     assert_(status == 200, "Status is 200")
 
@@ -161,7 +197,11 @@ def main():
     # Test 11: Concurrent access (rapid increments)
     print("\n10. Concurrent Access")
     for _ in range(5):
-        status, body = make_request("POST", "/api/lists/1/coffees/Cappuccino/increment")
+        status, body = make_request(
+            "POST",
+            "/api/lists/1/coffees/Cappuccino/increment",
+            {"user_id": test_user_id},
+        )
         assert_ = lambda cond: results.assert_(cond, "Concurrent increment works"), "All increments succeed"
 
     # Test 12: Non-existent list returns 404
