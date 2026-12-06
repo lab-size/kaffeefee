@@ -6,9 +6,11 @@ A simple web app to replace the paper tally sheet next to the coffee machine. Pe
 
 ## Features
 
-- **5 independent lists** - Track tallies for different teams, periods, or people
+- **3 configured machines** - Track coffee tallies separately for physical coffee machines
 - **4 coffee types** - Espresso, Café Crème, Cappuccino, Latte Macchiato (configurable)
 - **One-tap increments** - Large touch targets for mobile/tablet use
+- **No-login user profiles** - Create a profile with name and email, then select who is using the device
+- **Per-user attribution** - Each tally records its user and lists show counts by person
 - **Undo functionality** - Remove tally marks to correct mistakes
 - **Configurable names & prices** - Customize list names and optional coffee prices
 - **CSV export** - Export data before resetting a list
@@ -45,6 +47,8 @@ docker-compose up -d
 # Access at http://localhost:8000
 open http://localhost:8000
 ```
+
+Create an account from the user selector by providing a name and email, then select that profile before recording coffees. There are no passwords or sign-in: the selected profile is remembered in that browser, and identities are self-reported and unverified. Emails are stored to prevent duplicate accounts but are not returned by the user-list API. Tallies recorded before this feature was added remain visible but have no user attribution.
 
 ## Local Development
 
@@ -120,10 +124,12 @@ name = "Bob's Team"
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/lists` | Get all lists with counts |
+| GET | `/api/users` | List user profiles (without email addresses) |
+| POST | `/api/users` | Create a profile with `name` and `email` |
+| GET | `/api/lists` | Get all lists with counts and per-user attribution |
 | PUT | `/api/lists/{id}` | Rename a list |
-| POST | `/api/lists/{id}/coffees/{type}/increment` | Add tally (+1) |
-| POST | `/api/lists/{id}/coffees/{type}/decrement` | Remove tally (-1) |
+| POST | `/api/lists/{id}/coffees/{type}/increment` | Add tally (+1); JSON body: `{"user_id": 1}` |
+| POST | `/api/lists/{id}/coffees/{type}/decrement` | Undo that user's oldest matching tally |
 | POST | `/api/lists/{id}/reset` | Reset list (with export first) |
 | GET | `/api/lists/{id}/export.csv` | Export as CSV |
 | GET | `/health` | Health check |
@@ -145,15 +151,16 @@ CREATE TABLE lists (
 CREATE TABLE tally_events (
     id INTEGER PRIMARY KEY,
     list_id INTEGER REFERENCES lists(id),
+    user_id INTEGER REFERENCES users(id),
     coffee_type TEXT NOT NULL,
     timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 ```
 
-Counts are derived from the events table rather than stored directly. This enables:
+The `users` table stores a unique email and display name. Counts are derived from the events table rather than stored directly. This enables:
 - Accurate history tracking
-- Reliable undo operations (FIFO deletion)
-- Easy auditing and reporting
+- Per-user attribution and undo operations
+- Auditing and reporting (CSV exports include the user name)
 
 ## Design Decisions
 
