@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <title>Kaffeeliste - Coffee Tally</title>
     <style>
         :root {
@@ -185,6 +186,64 @@
             color: var(--accent);
         }
 
+        .user-panel {
+            max-width: 1400px;
+            margin: 0 auto 1.5rem;
+            padding: 1rem 1.25rem;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow);
+        }
+
+        .user-controls,
+        .user-registration {
+            display: flex;
+            align-items: end;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+        }
+
+        .user-panel label {
+            display: grid;
+            gap: 0.25rem;
+            font-weight: 600;
+        }
+
+        .user-panel input,
+        .user-panel select {
+            min-width: 12rem;
+            padding: 0.55rem 0.7rem;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            font: inherit;
+        }
+
+        .user-registration {
+            margin-top: 0.75rem;
+        }
+
+        .user-registration summary {
+            cursor: pointer;
+            color: var(--accent);
+            font-weight: 600;
+        }
+
+        .user-note {
+            margin-top: 0.5rem;
+            color: var(--text-secondary);
+            font-size: 0.85rem;
+        }
+
+        .coffee-attribution {
+            padding: 0 0 0.55rem;
+            border-bottom: 1px solid var(--border);
+            color: var(--text-secondary);
+            font-size: 0.8rem;
+        }
+
         /* Action buttons */
         .btn-add {
             width: 100%;
@@ -200,6 +259,12 @@
 
         .btn-add:active {
             transform: scale(0.98);
+        }
+
+        .btn-add:disabled,
+        .btn-icon:disabled {
+            cursor: not-allowed;
+            opacity: 0.45;
         }
 
         .btn-add-esp { background-color: #ef4444; color: white; }
@@ -408,6 +473,29 @@
         <p>Tap the button for each coffee you drink</p>
     </div>
 
+    <section class="user-panel" aria-label="User selection">
+        <div class="user-controls">
+            <label for="activeUser">Using this device as
+                <select id="activeUser">
+                    <option value="">Select a user</option>
+                </select>
+            </label>
+        </div>
+        <details>
+            <summary>Create a new user</summary>
+            <form id="userForm" class="user-registration">
+                <label>Name
+                    <input id="userName" name="name" maxlength="100" required>
+                </label>
+                <label>Email
+                    <input id="userEmail" name="email" type="email" maxlength="254" required>
+                </label>
+                <button class="btn-primary" type="submit">Create account</button>
+            </form>
+        </details>
+        <p class="user-note">No password or sign-in is used. User selection is not verified.</p>
+    </section>
+
     <div id="lists-container" class="lists-grid"></div>
 
     <!-- Export Modal -->
@@ -454,13 +542,50 @@
         // State management
         let currentListId = null;
         let allLists = [];
+        let allUsers = [];
+        let currentUserId = Number(localStorage.getItem('coffeeUserId')) || null;
+        let PRICES = {};
+
+        async function fetchUsers() {
+            try {
+                const response = await fetch(`${API_BASE}/users`);
+                if (!response.ok) {
+                    throw new Error(`Failed to load users (${response.status})`);
+                }
+                const data = await response.json();
+                if (!Array.isArray(data.users)) {
+                    throw new Error('Invalid user response');
+                }
+                allUsers = data.users;
+                if (!allUsers.some(user => user.id === currentUserId)) {
+                    currentUserId = null;
+                    localStorage.removeItem('coffeeUserId');
+                }
+
+                const select = document.getElementById('activeUser');
+                select.replaceChildren(new Option('Select a user', ''));
+                allUsers.forEach(user => select.add(new Option(user.name, user.id)));
+                select.value = currentUserId ? String(currentUserId) : '';
+                renderLists();
+            } catch (error) {
+                console.error('Failed to fetch users:', error);
+                showToast('Fehler beim Laden der Benutzer', 'error');
+            }
+        }
 
         // Fetch all lists on load
         async function fetchLists() {
             try {
                 const response = await fetch(`${API_BASE}/lists`);
+                if (!response.ok) {
+                    throw new Error(`Failed to load lists (${response.status})`);
+                }
                 const data = await response.json();
-                allLists = data.lists || [];
+                if (!Array.isArray(data.lists)) {
+                    throw new Error('Invalid list response');
+                }
+                PRICES = data.prices || {};
+                allLists = data.lists;
                 renderLists();
             } catch (error) {
                 console.error('Failed to fetch lists:', error);
@@ -487,23 +612,28 @@
 
                     ${['Espresso', 'Cafe Creme', 'Cappuccino', 'Latte Macchiato'].map(coffee => {
                         const data = COFFEE_TYPES[coffee];
+                        const userCounts = list.coffee_counts_by_user?.[coffee] || [];
                         return `
                             <div class="coffee-row">
                                 <span class="coffee-name">${data.name}</span>
-                                <span class="coffee-count" id="count-${list.id}-${coffee}">${getCount(${list.id}, '${coffee}')}</span>
+                                <span class="coffee-count" id="count-${list.id}-${coffee}">${list.coffee_counts[coffee] || 0}</span>
                                 ${PRICES[coffee] ? `<span class="coffee-cost">${PRICES[coffee]}</span>` : ''}
+                                <button class="btn-icon" onclick="decrement(${list.id}, '${coffee}')" title="${data.name} rückgängig machen" ${currentUserId ? '' : 'disabled'}>−</button>
                             </div>
+                            ${userCounts.length ? `<div class="coffee-attribution">${userCounts.map(user => `${escapeHtml(user.name)}: ${user.count}`).join(' · ')}</div>` : ''}
                         `;
                     }).join('')}
 
                     <div class="total-row">
                         <span class="total-label">Gesamt:</span>
-                        <span class="total-count" id="total-${list.id}">${getTotal(list.id)}</span>
+                        <span class="total-count" id="total-${list.id}">${list.total_cups}</span>
                     </div>
 
-                    <button class="btn-add btn-add-esp" onclick="increment(${list.id}, 'Espresso')">
-                        ☕ Espresso hinzufügen
-                    </button>
+                    ${['Espresso', 'Cafe Creme', 'Cappuccino', 'Latte Macchiato'].map(coffee => `
+                        <button class="btn-add btn-add-esp" onclick="increment(${list.id}, '${coffee}')" ${currentUserId ? '' : 'disabled'}>
+                            ☕ ${COFFEE_TYPES[coffee].name} hinzufügen
+                        </button>
+                    `).join('')}
                 </div>
             `).join('');
 
@@ -528,8 +658,13 @@
         // Increment coffee count
         async function increment(listId, coffeeType) {
             try {
+                if (!currentUserId) {
+                    throw new Error('Bitte zuerst einen Benutzer auswählen');
+                }
                 const response = await fetch(`${API_BASE}/lists/${listId}/coffees/${coffeeType}/increment`, {
-                    method: 'POST'
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ user_id: currentUserId })
                 });
 
                 if (!response.ok) {
@@ -538,18 +673,7 @@
                 }
 
                 showToast(`+1 ${COFFEE_TYPES[coffeeType].name}`, 'success');
-
-                // Optimistic update
-                const countEl = document.getElementById(`count-${listId}-${coffeeType}`);
-                if (countEl) {
-                    let current = parseInt(countEl.textContent) || 0;
-                    countEl.textContent = current + 1;
-                    countEl.classList.add('changed');
-                    setTimeout(() => countEl.classList.remove('changed'), 300);
-                }
-
-                // Update total
-                updateTotal(listId);
+                await fetchLists();
 
             } catch (error) {
                 console.error(error);
@@ -560,8 +684,13 @@
         // Decrement coffee count (undo)
         async function decrement(listId, coffeeType) {
             try {
+                if (!currentUserId) {
+                    throw new Error('Bitte zuerst einen Benutzer auswählen');
+                }
                 const response = await fetch(`${API_BASE}/lists/${listId}/coffees/${coffeeType}/decrement`, {
-                    method: 'POST'
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ user_id: currentUserId })
                 });
 
                 if (!response.ok) {
@@ -570,17 +699,7 @@
                 }
 
                 showToast(`-1 ${COFFEE_TYPES[coffeeType].name}`, 'success');
-
-                // Optimistic update
-                const countEl = document.getElementById(`count-${listId}-${coffeeType}`);
-                if (countEl) {
-                    let current = parseInt(countEl.textContent) || 0;
-                    if (current > 0) {
-                        countEl.textContent = current - 1;
-                    }
-                }
-
-                updateTotal(listId);
+                await fetchLists();
 
             } catch (error) {
                 console.error(error);
@@ -607,16 +726,12 @@
         function updateTotal(listId) {
             const totalEl = document.getElementById(`total-${listId}`);
             if (totalEl) {
-                const countEl = document.getElementById(`count-${listId}-Espresso`);
-                let espressoCount = parseInt(countEl.textContent) || 0;
-
-                // Recalculate all counts
+                let total = 0;
                 ['Espresso', 'Cafe Creme', 'Cappuccino', 'Latte Macchiato'].forEach(coffee => {
                     const countEl = document.getElementById(`count-${listId}-${coffee}`);
-                    espressoCount += parseInt(countEl.textContent) || 0;
+                    total += parseInt(countEl?.textContent) || 0;
                 });
-
-                totalEl.textContent = espressoCount;
+                totalEl.textContent = total;
             }
         }
 
@@ -663,6 +778,7 @@
 
         // Show reset modal
         function showResetModal(listId) {
+            currentListId = listId;
             const modal = document.getElementById('resetModal');
             const title = document.getElementById('resetTitle');
             const desc = document.getElementById('reset-desc');
@@ -740,7 +856,47 @@
 
         // Initialize app
         document.addEventListener('DOMContentLoaded', () => {
+            fetchUsers();
             fetchLists();
+
+            document.getElementById('activeUser').addEventListener('change', event => {
+                currentUserId = Number(event.target.value) || null;
+                if (currentUserId) {
+                    localStorage.setItem('coffeeUserId', String(currentUserId));
+                } else {
+                    localStorage.removeItem('coffeeUserId');
+                }
+                renderLists();
+            });
+
+            document.getElementById('userForm').addEventListener('submit', async event => {
+                event.preventDefault();
+                const form = event.target;
+                try {
+                    const response = await fetch(`${API_BASE}/users`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            name: document.getElementById('userName').value,
+                            email: document.getElementById('userEmail').value
+                        })
+                    });
+                    const data = await response.json();
+                    if (!response.ok) {
+                        throw new Error(data.detail || 'Fehler beim Erstellen des Benutzers');
+                    }
+
+                    currentUserId = data.id;
+                    localStorage.setItem('coffeeUserId', String(currentUserId));
+                    form.reset();
+                    form.closest('details').open = false;
+                    await fetchUsers();
+                    showToast(`Benutzer ${data.name} erstellt`, 'success');
+                } catch (error) {
+                    console.error(error);
+                    showToast(error.message || 'Fehler beim Erstellen des Benutzers', 'error');
+                }
+            });
 
             // Set up modal event listeners
             document.getElementById('cancelExportBtn').onclick = closeExportModal;
@@ -750,6 +906,7 @@
 
         // Polling for updates (every 5 seconds)
         setInterval(fetchLists, 5000);
+        setInterval(fetchUsers, 30000);
     </script>
 </body>
 </html>
