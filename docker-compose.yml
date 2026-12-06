@@ -1,0 +1,22 @@
+version: '3.8'
+
+services:
+  coffee-tally:
+    build: .
+    ports:
+      - "8404:8000"
+    volumes:
+      # Persistent volume for SQLite database
+      - coffee_data:/app/data
+      # Allow config file to be mounted (optional)
+      - ./config.toml:/app/config.toml:ro
+    environment:
+      - PYTHONUNBUFFERED=1
+      - COFFEE_DB_PATH=/app/data/.coffee.db
+      # Set timezone (optional)
+      - TZ=Europe/Berlin
+    restart: unless-stopped
+
+volumes:
+  coffee_data:
+    name: coffee-data

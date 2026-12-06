@@ -1,0 +1,22 @@
+# Coffee Tally List Configuration
+# Edit these values to customize your setup
+
+[coffee_types]
+names = ["Espresso", "Cafe Creme", "Cappuccino", "Latte Macchiato"]
+
+[default_list]
+name = "Coffee Machine 1"
+
+[prices]
+# Leave empty string "" to disable pricing for a coffee type
+Espresso = 2.50
+"Cafe Creme" = 1.50
+Cappuccino = 3.00
+"Latte Macchiato" = 3.50
+
+# Physical coffee machine lists
+[[list]]
+name = "Coffee Machine 2"
+
+[[list]]
+name = "Coffee Machine 3"
