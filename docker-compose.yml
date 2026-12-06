@@ -12,6 +12,7 @@ services:
       - ./config.toml:/app/config.toml:ro
     environment:
       - PYTHONUNBUFFERED=1
+      - COFFEE_DB_PATH=/app/data/.coffee.db
       # Set timezone (optional)
       - TZ=Europe/Berlin
     restart: unless-stopped
