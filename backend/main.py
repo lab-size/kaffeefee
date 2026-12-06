@@ -4,29 +4,35 @@ Coffee Tally List API - Main FastAPI Application
 Provides REST endpoints for managing coffee consumption tallies.
 """
 
-import asyncio
+import csv
+import io
 import os
+import re
+import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
-# Determine project root based on where this script is located
-BASE_DIR = Path(__file__).resolve().parent.parent
+# Change to project root if not already there
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if not str(PROJECT_ROOT).startswith(os.getcwd()):
+    os.chdir(str(PROJECT_ROOT))
 
-# Add project root to sys.path for imports
-import sys
-sys.path.insert(0, str(BASE_DIR))
+# Ensure project root is in sys.path for any uvicorn module-level imports
+sys.path.insert(0, str(PROJECT_ROOT))
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
-from pydantic import BaseModel
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response
+from pydantic import BaseModel, Field
 import tomli
-import sqlite3
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
-from models import List as ListModel, TallyEvent, CoffeeType, get_metadata
+# Use absolute imports instead of relative imports to work when running from outside the project
+try:
+    from .models import List as ListModel, TallyEvent, User as UserModel, get_metadata
+except ImportError:
+    from models import List as ListModel, TallyEvent, User as UserModel, get_metadata
 
 # Initialize FastAPI app
 app = FastAPI(title="Coffee Tally API", version="1.0.0")
@@ -38,22 +44,33 @@ with open(CONFIG_PATH, "rb") as f:
 
 
 # Database setup
-DATABASE_PATH = ".coffee.db"
+DATABASE_PATH = os.environ.get("COFFEE_DB_PATH", "/app/data/.coffee.db" if Path("/app/data").exists() else ".coffee.db")
 engine = create_engine(
     f"sqlite:///{DATABASE_PATH}",
     connect_args={"check_same_thread": False}  # Allow multiple readers
 )
 SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
 
+LEGACY_TEAM_LIST_NAMES = {
+    "My Office",
+    "Alice's Team",
+    "Bob's Team",
+    "Charlie's Department",
+    "Dave's Crew",
+    "Eva's Squad",
+}
+
 
 # Initialize database (create tables)
 def init_db():
     """Initialize the database with required tables."""
-    try:
-        get_metadata().create_all(bind=engine)
-    except Exception as e:
-        # Silently ignore errors during testing
-        pass
+    get_metadata().create_all(bind=engine)
+    event_columns = {column["name"] for column in inspect(engine).get_columns("tally_events")}
+    if "user_id" not in event_columns:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "ALTER TABLE tally_events ADD COLUMN user_id INTEGER REFERENCES users(id)"
+            )
 
 
 # Create default lists from config during initialization
@@ -61,7 +78,18 @@ def create_default_lists():
     """Create default lists from configuration."""
     session = SessionLocal()
     try:
-        list_names = CONFIG.get("list", {}).get("names", [])
+        configured_lists = CONFIG.get("list", [])
+        if isinstance(configured_lists, dict):
+            configured_lists = [configured_lists]
+        list_names = [item["name"] for item in configured_lists if "name" in item]
+        default_list = CONFIG.get("default_list", {}).get("name")
+        if default_list:
+            list_names.insert(0, default_list)
+        legacy_lists = session.query(ListModel).filter(
+            ListModel.name.in_(LEGACY_TEAM_LIST_NAMES)
+        ).all()
+        for legacy_list in legacy_lists:
+            session.delete(legacy_list)
         for name in list_names:
             existing = session.query(ListModel).filter(
                 ListModel.name == name
@@ -69,6 +97,10 @@ def create_default_lists():
             if not existing:
                 new_list = ListModel(name=name)
                 session.add(new_list)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
     finally:
         session.close()
 
@@ -80,14 +112,13 @@ def get_prices():
 
 
 # Only initialize if not in test mode
-if "__test__" not in globals():
-    init_db()
-    create_default_lists()
+init_db()
+create_default_lists()
 
 # Get coffee types from config
-COFFEE_TYPES = {ct.value: ct.name for ct in CoffeeType}
 DEFAULT_COFFEE_TYPES = tuple(CONFIG["coffee_types"]["names"])
 PRICES = get_prices()
+VALID_COFFEE_TYPES = set(DEFAULT_COFFEE_TYPES)
 
 
 # Pydantic models for API responses
@@ -96,21 +127,132 @@ class ListResponse(BaseModel):
     id: int
     name: str
     coffee_counts: dict[str, int]
+    coffee_counts_by_user: dict[str, list[dict[str, int | str]]]
     total_cups: int
     total_cost: float | None
     created_at: datetime
 
 
-class IncrementRequest(BaseModel):
-    """Request model for incrementing a coffee type."""
-    coffee_type: str
+class UserCreateRequest(BaseModel):
+    name: str = Field(max_length=100)
+    email: str = Field(max_length=254)
+
+
+class TallyRequest(BaseModel):
+    user_id: int = Field(gt=0)
+
+
+class RenameRequest(BaseModel):
+    name: str
+
+
+def serialize_list(list_item):
+    """Build a list response including per-user tally counts."""
+    counts = {coffee_type: 0 for coffee_type in DEFAULT_COFFEE_TYPES}
+    user_counts = {coffee_type: {} for coffee_type in DEFAULT_COFFEE_TYPES}
+    total = 0
+
+    for event in list_item.events:
+        if event.coffee_type not in counts:
+            counts[event.coffee_type] = 0
+            user_counts[event.coffee_type] = {}
+        counts[event.coffee_type] += 1
+        total += 1
+
+        if event.user is not None:
+            coffee_users = user_counts[event.coffee_type]
+            user_entry = coffee_users.setdefault(
+                event.user_id,
+                {"user_id": event.user_id, "name": event.user.name, "count": 0},
+            )
+            user_entry["count"] += 1
+
+    cost = None
+    if PRICES:
+        cost = sum(
+            counts.get(coffee_type, 0) * float(PRICES.get(coffee_type, ""))
+            for coffee_type in DEFAULT_COFFEE_TYPES
+            if coffee_type in PRICES
+        )
+
+    response_item = ListResponse(
+        id=list_item.id,
+        name=list_item.name,
+        coffee_counts=counts,
+        coffee_counts_by_user={
+            coffee_type: list(users.values())
+            for coffee_type, users in user_counts.items()
+        },
+        total_cups=total,
+        total_cost=round(cost, 2) if cost else None,
+        created_at=datetime.utcnow(),
+    )
+    return (
+        response_item.model_dump()
+        if hasattr(response_item, "model_dump")
+        else response_item.dict()
+    )
+
+
+def require_user(session, user_id):
+    """Return a registered user or raise a 404 response."""
+    user = session.query(UserModel).filter(UserModel.id == user_id).first()
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return user
 
 
 # API Endpoints
 @app.get("/", response_class=HTMLResponse)
 def home():
     """Serve the main web app."""
-    return read_file("static/index.html")
+    return FileResponse(PROJECT_ROOT / "static" / "index.html")
+
+
+@app.get("/favicon.svg", include_in_schema=False)
+def favicon():
+    """Serve the browser tab icon."""
+    return FileResponse(PROJECT_ROOT / "static" / "favicon.svg", media_type="image/svg+xml")
+
+
+@app.get("/api/users")
+def get_users():
+    """List users without exposing their email addresses."""
+    session = SessionLocal()
+    try:
+        users = session.query(UserModel).order_by(UserModel.name).all()
+        return {"users": [{"id": user.id, "name": user.name} for user in users]}
+    finally:
+        session.close()
+
+
+@app.post("/api/users", status_code=201)
+def create_user(request: UserCreateRequest):
+    """Create a no-login user profile."""
+    name = request.name.strip()
+    email = request.email.strip().lower()
+    if not name:
+        raise HTTPException(status_code=422, detail="Name is required")
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(status_code=422, detail="A valid email address is required")
+
+    session = SessionLocal()
+    try:
+        if session.query(UserModel).filter(UserModel.email == email).first():
+            raise HTTPException(status_code=409, detail="Email is already registered")
+        user = UserModel(name=name, email=email)
+        session.add(user)
+        session.commit()
+        session.refresh(user)
+        return {"id": user.id, "name": user.name}
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="Email is already registered")
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
 
 
 @app.get("/api/lists")
@@ -118,38 +260,12 @@ def get_all_lists():
     """Get all lists with current counts."""
     session = SessionLocal()
     try:
-        lists = []
-        for list_item in session.query(ListModel).order_by(ListModel.name):
-            # Count events per coffee type
-            counts = {ct: 0 for ct in DEFAULT_COFFEE_TYPES}
-            total = 0
-            for event in list_item.events:
-                if event.coffee_type in counts:
-                    counts[event.coffee_type] += 1
-                    total += 1
-                # Include unknown coffee types too
-                elif event.coffee_type not in [c.name for c in CoffeeType]:
-                    counts[event.coffee_type] = counts.get(event.coffee_type, 0) + 1
+        lists = [
+            serialize_list(list_item)
+            for list_item in session.query(ListModel).order_by(ListModel.name)
+        ]
 
-            # Calculate cost if prices are configured
-            cost = None
-            if PRICES:
-                cost = sum(
-                    counts.get(ct_name, 0) * float(PRICES.get(ct_name, ""))
-                    for ct_name in COFFEE_TYPES.values()
-                    if ct_name in PRICES
-                )
-
-            lists.append(ListResponse(
-                id=list_item.id,
-                name=list_item.name,
-                coffee_counts=counts,
-                total_cups=total,
-                total_cost=round(cost, 2) if cost else None,
-                created_at=datetime.utcnow()
-            ))
-
-        return JSONResponse(content={"lists": lists})
+        return {"lists": lists, "prices": PRICES}
     finally:
         session.close()
 
@@ -166,39 +282,15 @@ def get_list(list_id: int):
         if not list_item:
             raise HTTPException(status_code=404, detail="List not found")
 
-        counts = {ct: 0 for ct in DEFAULT_COFFEE_TYPES}
-        total = 0
-        cost = None
-
-        # Count events
-        for event in list_item.events:
-            if event.coffee_type in counts:
-                counts[event.coffee_type] += 1
-                total += 1
-
-        # Calculate cost
-        if PRICES:
-            cost = sum(
-                counts.get(ct_name, 0) * float(PRICES.get(ct_name, ""))
-                for ct_name in COFFEE_TYPES.values()
-                if ct_name in PRICES
-            )
-
-        return ListResponse(
-            id=list_item.id,
-            name=list_item.name,
-            coffee_counts=counts,
-            total_cups=total,
-            total_cost=round(cost, 2) if cost else None,
-            created_at=datetime.utcnow()
-        )
+        return serialize_list(list_item)
     finally:
         session.close()
 
 
 @app.put("/api/lists/{list_id}")
-def rename_list(list_id: int, name: str):
+def rename_list(list_id: int, request: RenameRequest):
     """Rename a list."""
+    name = request.name
     session = SessionLocal()
     try:
         # Check if name already exists
@@ -221,21 +313,26 @@ def rename_list(list_id: int, name: str):
             raise HTTPException(status_code=404, detail="List not found")
 
         list_item.name = name
+        session.commit()
+        session.refresh(list_item)
         return JSONResponse(content={"id": list_item.id, "name": name})
+    except Exception:
+        session.rollback()
+        raise
     finally:
         session.close()
 
 
 @app.post("/api/lists/{list_id}/coffees/{coffee_type}/increment")
-def increment_coffee(list_id: int, coffee_type: str):
+def increment_coffee(list_id: int, coffee_type: str, request: TallyRequest):
     """Add one tally for a coffee type."""
     session = SessionLocal()
     try:
         # Validate coffee type
-        if coffee_type not in COFFEE_TYPES.values():
+        if coffee_type not in VALID_COFFEE_TYPES:
             raise HTTPException(
                 status_code=400,
-                detail=f"Invalid coffee type. Must be one of: {', '.join(COFFEE_TYPES.keys())}"
+                detail=f"Invalid coffee type. Must be one of: {', '.join(DEFAULT_COFFEE_TYPES)}"
             )
 
         # Check if list exists
@@ -246,9 +343,17 @@ def increment_coffee(list_id: int, coffee_type: str):
         if not list_item:
             raise HTTPException(status_code=404, detail="List not found")
 
+        require_user(session, request.user_id)
+
         # Create new event
-        event = TallyEvent(list_id=list_id, coffee_type=coffee_type)
+        event = TallyEvent(
+            list_id=list_id,
+            coffee_type=coffee_type,
+            user_id=request.user_id,
+        )
         session.add(event)
+        session.commit()
+        session.refresh(event)
 
         return JSONResponse(content={
             "message": f"Added tally for {coffee_type}",
@@ -256,20 +361,23 @@ def increment_coffee(list_id: int, coffee_type: str):
                 TallyEvent.list_id == list_id
             ).count()
         })
+    except Exception:
+        session.rollback()
+        raise
     finally:
         session.close()
 
 
 @app.post("/api/lists/{list_id}/coffees/{coffee_type}/decrement")
-def decrement_coffee(list_id: int, coffee_type: str):
+def decrement_coffee(list_id: int, coffee_type: str, request: TallyRequest):
     """Remove one tally for a coffee type (undo)."""
     session = SessionLocal()
     try:
         # Validate coffee type
-        if coffee_type not in COFFEE_TYPES.values():
+        if coffee_type not in VALID_COFFEE_TYPES:
             raise HTTPException(
                 status_code=400,
-                detail=f"Invalid coffee type. Must be one of: {', '.join(COFFEE_TYPES.keys())}"
+                detail=f"Invalid coffee type. Must be one of: {', '.join(DEFAULT_COFFEE_TYPES)}"
             )
 
         # Check if list exists
@@ -280,25 +388,30 @@ def decrement_coffee(list_id: int, coffee_type: str):
         if not list_item:
             raise HTTPException(status_code=404, detail="List not found")
 
+        require_user(session, request.user_id)
+
         # Count current events for this coffee type
         current_count = session.query(TallyEvent).filter(
             TallyEvent.list_id == list_id,
-            TallyEvent.coffee_type == coffee_type
+            TallyEvent.coffee_type == coffee_type,
+            TallyEvent.user_id == request.user_id,
         ).count()
 
         if current_count == 0:
             raise HTTPException(
                 status_code=400,
-                detail=f"No tallies exist for {coffee_type} to decrement"
+                detail=f"No {coffee_type} tallies recorded by this user to decrement"
             )
 
-        # Delete oldest event for this coffee type (FIFO)
+        # Delete the oldest matching event recorded by this user.
         oldest_event = session.query(TallyEvent).filter(
             TallyEvent.list_id == list_id,
-            TallyEvent.coffee_type == coffee_type
+            TallyEvent.coffee_type == coffee_type,
+            TallyEvent.user_id == request.user_id,
         ).order_by(TallyEvent.timestamp.asc()).first()
 
         session.delete(oldest_event)
+        session.commit()
 
         return JSONResponse(content={
             "message": f"Removed tally for {coffee_type}",
@@ -306,6 +419,9 @@ def decrement_coffee(list_id: int, coffee_type: str):
                 TallyEvent.list_id == list_id
             ).count()
         })
+    except Exception:
+        session.rollback()
+        raise
     finally:
         session.close()
 
@@ -323,15 +439,18 @@ def reset_list(list_id: int):
         if not list_item:
             raise HTTPException(status_code=404, detail="List not found")
 
-        # Delete all events for this list
-        session.query(TallyEvent).filter(
+        deleted = session.query(TallyEvent).filter(
             TallyEvent.list_id == list_id
-        ).delete()
+        ).delete(synchronize_session=False)
+        session.commit()
 
         return JSONResponse(content={
             "message": f"List '{list_item.name}' has been reset",
-            "total_deleted": 0  # Will be populated by client after export
+            "total_deleted": deleted
         })
+    except Exception:
+        session.rollback()
+        raise
     finally:
         session.close()
 
@@ -354,32 +473,27 @@ def export_list(list_id: int):
             TallyEvent.list_id == list_id
         ).order_by(TallyEvent.timestamp.desc()).all()
 
-        if not events:
-            return FileResponse(
-                filename=f"{list_item.name}_export.csv",
-                content=b"list_id,coffee_type,timestamp\n"
-            )
-
-        # Generate CSV content
-        lines = [f"{events[0].id},{events[0].coffee_type},{events[0].timestamp.isoformat()}"]
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow(["id", "coffee_type", "timestamp", "user_id", "user_name"])
         for event in events:
-            lines.append(f"{event.id},{event.coffee_type},{event.timestamp.isoformat()}")
+            writer.writerow([
+                event.id,
+                event.coffee_type,
+                event.timestamp.isoformat(),
+                event.user_id or "",
+                event.user.name if event.user else "",
+            ])
 
-        csv_content = "\n".join(lines)
-
-        return FileResponse(
-            filename=f"{list_item.name}_export_{list_id}.csv",
-            content=csv_content.encode("utf-8"),
-            media_type="text/csv"
+        return Response(
+            content=output.getvalue(),
+            media_type="text/csv",
+            headers={
+                "Content-Disposition": f'attachment; filename="{list_item.name}_export_{list_id}.csv"'
+            },
         )
     finally:
         session.close()
-
-
-@app.get("/api/lists/{list_id}/export.csv")
-def export_list_as_download(list_id: int):
-    """Export a list's data as CSV (alternate endpoint for browser downloads)."""
-    return export_list(list_id=list_id)
 
 
 # Health check endpoint
