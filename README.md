@@ -7,7 +7,7 @@ A simple web app to replace the paper tally sheet next to the coffee machine. Pe
 ## Features
 
 - **3 configured machines** - Track coffee tallies separately for physical coffee machines
-- **4 coffee types** - Espresso, Café Crème, Cappuccino, Latte Macchiato (configurable)
+- **Machine-specific coffee menus and prices** - Configure each machine independently
 - **One-tap increments** - Large touch targets for mobile/tablet use
 - **No-login user profiles** - Create a profile with name and email, then select who is using the device
 - **Per-user attribution** - Each tally records its user and lists show counts by person
@@ -48,7 +48,7 @@ docker-compose up -d
 open http://localhost:8000
 ```
 
-Create an account from the user selector by providing a name and email, then select that profile before recording coffees. There are no passwords or sign-in: the selected profile is remembered in that browser, and identities are self-reported and unverified. Emails are stored to prevent duplicate accounts but are not returned by the user-list API. Tallies recorded before this feature was added remain visible but have no user attribution.
+Create an account from the user selector by providing a name and email, then select that profile before recording coffees. There are no passwords or sign-in: the selected profile is remembered in that browser, and identities are self-reported and unverified. Emails are stored to prevent duplicate accounts but are not returned by the user-list API. Existing tally data may be deleted when upgrading to the machine-specific configuration.
 
 ## Local Development
 
@@ -84,41 +84,31 @@ pytest tests/ -v
 
 Edit `config.toml` to customize the application:
 
-### Coffee Types
+### Coffee Machines
+
+Each `[[machines]]` entry defines a stable machine ID, display name, coffee types, and optional prices. Prices omitted from a machine are not shown or included in its total cost.
 
 ```toml
-[coffee_types]
-names = ["Espresso", "Cafe Creme", "Cappuccino", "Latte Macchiato"]
+[[machines]]
+id = "machine-1"
+name = "Coffee Machine 1"
+coffee_types = ["Espresso", "Cafe Creme", "Cappuccino", "Latte Macchiato"]
+prices = { Espresso = 2.50, "Cafe Creme" = 1.50, Cappuccino = 3.00, "Latte Macchiato" = 3.50 }
+
+[[machines]]
+id = "machine-2"
+name = "Coffee Machine 2"
+coffee_types = ["Espresso", "Cappuccino"]
+prices = { Espresso = 2.75, Cappuccino = 3.25 }
+
+[[machines]]
+id = "machine-3"
+name = "Coffee Machine 3"
+coffee_types = ["Cafe Creme", "Latte Macchiato"]
+prices = { "Cafe Creme" = 1.75, "Latte Macchiato" = 3.75 }
 ```
 
-### Default List Name
-
-```toml
-[default_list]
-name = "My Office"
-```
-
-### Coffee Prices (optional)
-
-Set to empty string to disable pricing:
-
-```toml
-[prices]
-Espresso = 2.50
-Cafe Creme = 1.50
-Cappuccino = 3.00
-Latte Macchiato = 3.50
-```
-
-### Add More Lists
-
-```toml
-[[list]]
-name = "Alice's Team"
-[[list]]
-name = "Bob's Team"
-# ... etc
-```
+Machine IDs must be unique and stable: they keep settings attached to a machine if its list is renamed through the API. The configured name is used when creating a machine's list. Removing a machine from the configuration deletes its list and tallies. When an old database without machine IDs is opened, it is reset to the new schema and its existing tallies are deleted.
 
 ## API Endpoints
 
@@ -126,7 +116,7 @@ name = "Bob's Team"
 |--------|------|-------------|
 | GET | `/api/users` | List user profiles (without email addresses) |
 | POST | `/api/users` | Create a profile with `name` and `email` |
-| GET | `/api/lists` | Get all lists with counts and per-user attribution |
+| GET | `/api/lists` | Get lists with per-machine coffee types, prices, counts, and user attribution |
 | PUT | `/api/lists/{id}` | Rename a list |
 | POST | `/api/lists/{id}/coffees/{type}/increment` | Add tally (+1); JSON body: `{"user_id": 1}` |
 | POST | `/api/lists/{id}/coffees/{type}/decrement` | Undo that user's oldest matching tally |
@@ -141,7 +131,8 @@ name = "Bob's Team"
 ```sql
 CREATE TABLE lists (
     id INTEGER PRIMARY KEY,
-    name TEXT UNIQUE NOT NULL
+    name TEXT UNIQUE NOT NULL,
+    machine_key TEXT UNIQUE NOT NULL
 );
 ```
 

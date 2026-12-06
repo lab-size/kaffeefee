@@ -59,6 +59,7 @@ class List(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     name = Column(String(100), nullable=False, unique=True)
+    machine_key = Column(String(100), nullable=False, unique=True)
 
     events = relationship(
         "TallyEvent",

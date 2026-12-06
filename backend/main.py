@@ -6,6 +6,7 @@ Provides REST endpoints for managing coffee consumption tallies.
 
 import csv
 import io
+import logging
 import os
 import re
 import sys
@@ -51,52 +52,49 @@ engine = create_engine(
 )
 SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
 
-LEGACY_TEAM_LIST_NAMES = {
-    "My Office",
-    "Alice's Team",
-    "Bob's Team",
-    "Charlie's Department",
-    "Dave's Crew",
-    "Eva's Squad",
-}
-
-
 # Initialize database (create tables)
 def init_db():
     """Initialize the database with required tables."""
+    inspector = inspect(engine)
+    if inspector.has_table("lists") and "machine_key" not in {
+        column["name"] for column in inspector.get_columns("lists")
+    }:
+        logging.getLogger(__name__).warning(
+            "Resetting database with legacy list schema for machine-specific configuration"
+        )
+        get_metadata().drop_all(bind=engine)
     get_metadata().create_all(bind=engine)
-    event_columns = {column["name"] for column in inspect(engine).get_columns("tally_events")}
-    if "user_id" not in event_columns:
-        with engine.begin() as connection:
-            connection.exec_driver_sql(
-                "ALTER TABLE tally_events ADD COLUMN user_id INTEGER REFERENCES users(id)"
-            )
 
 
 # Create default lists from config during initialization
 def create_default_lists():
-    """Create default lists from configuration."""
+    """Synchronize configured coffee machines with their tally lists."""
     session = SessionLocal()
     try:
-        configured_lists = CONFIG.get("list", [])
-        if isinstance(configured_lists, dict):
-            configured_lists = [configured_lists]
-        list_names = [item["name"] for item in configured_lists if "name" in item]
-        default_list = CONFIG.get("default_list", {}).get("name")
-        if default_list:
-            list_names.insert(0, default_list)
-        legacy_lists = session.query(ListModel).filter(
-            ListModel.name.in_(LEGACY_TEAM_LIST_NAMES)
-        ).all()
-        for legacy_list in legacy_lists:
-            session.delete(legacy_list)
-        for name in list_names:
-            existing = session.query(ListModel).filter(
-                ListModel.name == name
+        configured_keys = set(MACHINE_CONFIGS)
+        for list_item in session.query(ListModel).all():
+            if list_item.machine_key not in configured_keys:
+                session.delete(list_item)
+
+        session.flush()
+        for machine in MACHINES:
+            list_item = session.query(ListModel).filter(
+                ListModel.machine_key == machine["id"]
             ).first()
-            if not existing:
-                new_list = ListModel(name=name)
-                session.add(new_list)
+            if list_item is None:
+                list_item = ListModel(
+                    name=machine["name"],
+                    machine_key=machine["id"],
+                )
+                session.add(list_item)
+
+        session.flush()
+        for list_item in session.query(ListModel).all():
+            valid_types = set(MACHINE_CONFIGS[list_item.machine_key]["coffee_types"])
+            for event in list_item.events:
+                if event.coffee_type not in valid_types:
+                    session.delete(event)
+
         session.commit()
     except Exception:
         session.rollback()
@@ -105,20 +103,29 @@ def create_default_lists():
         session.close()
 
 
-# Build prices dict from config (empty by default - set in config.toml if needed)
-def get_prices():
-    """Get prices dictionary from config."""
-    return CONFIG.get("prices", {})
+MACHINES = CONFIG.get("machines")
+if not MACHINES:
+    raise ValueError("config.toml must define at least one [[machines]] entry")
 
+MACHINE_CONFIGS = {machine["id"]: machine for machine in MACHINES}
+if len(MACHINE_CONFIGS) != len(MACHINES):
+    raise ValueError("Machine ids in config.toml must be unique")
+if len({machine["name"] for machine in MACHINES}) != len(MACHINES):
+    raise ValueError("Machine names in config.toml must be unique")
 
-# Only initialize if not in test mode
+for machine in MACHINES:
+    coffee_types = machine.get("coffee_types", [])
+    if not coffee_types or len(set(coffee_types)) != len(coffee_types):
+        raise ValueError(
+            f"Machine {machine['id']} must define unique coffee_types"
+        )
+    if not set(machine.get("prices", {})).issubset(coffee_types):
+        raise ValueError(
+            f"Machine {machine['id']} has prices for unconfigured coffee types"
+        )
+
 init_db()
 create_default_lists()
-
-# Get coffee types from config
-DEFAULT_COFFEE_TYPES = tuple(CONFIG["coffee_types"]["names"])
-PRICES = get_prices()
-VALID_COFFEE_TYPES = set(DEFAULT_COFFEE_TYPES)
 
 
 # Pydantic models for API responses
@@ -126,6 +133,8 @@ class ListResponse(BaseModel):
     """API response model for a list."""
     id: int
     name: str
+    coffee_types: list[str]
+    prices: dict[str, float]
     coffee_counts: dict[str, int]
     coffee_counts_by_user: dict[str, list[dict[str, int | str]]]
     total_cups: int
@@ -148,14 +157,22 @@ class RenameRequest(BaseModel):
 
 def serialize_list(list_item):
     """Build a list response including per-user tally counts."""
-    counts = {coffee_type: 0 for coffee_type in DEFAULT_COFFEE_TYPES}
-    user_counts = {coffee_type: {} for coffee_type in DEFAULT_COFFEE_TYPES}
+    machine = MACHINE_CONFIGS[list_item.machine_key]
+    coffee_types = machine["coffee_types"]
+    prices = {
+        coffee_type: float(price)
+        for coffee_type, price in machine.get("prices", {}).items()
+    }
+    counts = {coffee_type: 0 for coffee_type in coffee_types}
+    user_counts = {coffee_type: {} for coffee_type in coffee_types}
     total = 0
 
     for event in list_item.events:
         if event.coffee_type not in counts:
-            counts[event.coffee_type] = 0
-            user_counts[event.coffee_type] = {}
+            raise ValueError(
+                f"Coffee type {event.coffee_type!r} is not configured for machine "
+                f"{list_item.machine_key!r}"
+            )
         counts[event.coffee_type] += 1
         total += 1
 
@@ -167,17 +184,17 @@ def serialize_list(list_item):
             )
             user_entry["count"] += 1
 
-    cost = None
-    if PRICES:
-        cost = sum(
-            counts.get(coffee_type, 0) * float(PRICES.get(coffee_type, ""))
-            for coffee_type in DEFAULT_COFFEE_TYPES
-            if coffee_type in PRICES
-        )
+    cost = (
+        sum(counts[coffee_type] * price for coffee_type, price in prices.items())
+        if prices
+        else None
+    )
 
     response_item = ListResponse(
         id=list_item.id,
         name=list_item.name,
+        coffee_types=coffee_types,
+        prices=prices,
         coffee_counts=counts,
         coffee_counts_by_user={
             coffee_type: list(users.values())
@@ -265,7 +282,7 @@ def get_all_lists():
             for list_item in session.query(ListModel).order_by(ListModel.name)
         ]
 
-        return {"lists": lists, "prices": PRICES}
+        return {"lists": lists}
     finally:
         session.close()
 
@@ -328,20 +345,19 @@ def increment_coffee(list_id: int, coffee_type: str, request: TallyRequest):
     """Add one tally for a coffee type."""
     session = SessionLocal()
     try:
-        # Validate coffee type
-        if coffee_type not in VALID_COFFEE_TYPES:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Invalid coffee type. Must be one of: {', '.join(DEFAULT_COFFEE_TYPES)}"
-            )
-
-        # Check if list exists
         list_item = session.query(ListModel).filter(
             ListModel.id == list_id
         ).first()
 
         if not list_item:
             raise HTTPException(status_code=404, detail="List not found")
+
+        coffee_types = MACHINE_CONFIGS[list_item.machine_key]["coffee_types"]
+        if coffee_type not in coffee_types:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid coffee type. Must be one of: {', '.join(coffee_types)}"
+            )
 
         require_user(session, request.user_id)
 
@@ -373,20 +389,19 @@ def decrement_coffee(list_id: int, coffee_type: str, request: TallyRequest):
     """Remove one tally for a coffee type (undo)."""
     session = SessionLocal()
     try:
-        # Validate coffee type
-        if coffee_type not in VALID_COFFEE_TYPES:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Invalid coffee type. Must be one of: {', '.join(DEFAULT_COFFEE_TYPES)}"
-            )
-
-        # Check if list exists
         list_item = session.query(ListModel).filter(
             ListModel.id == list_id
         ).first()
 
         if not list_item:
             raise HTTPException(status_code=404, detail="List not found")
+
+        coffee_types = MACHINE_CONFIGS[list_item.machine_key]["coffee_types"]
+        if coffee_type not in coffee_types:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid coffee type. Must be one of: {', '.join(coffee_types)}"
+            )
 
         require_user(session, request.user_id)
 
