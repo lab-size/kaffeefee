@@ -24,6 +24,18 @@ class CoffeeType(str, Enum):
     LATTE_MACCHIATO = "Latte Macchiato"
 
 
+class User(Base):
+    """A no-login user profile used to attribute coffee tallies."""
+
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(100), nullable=False)
+    email = Column(String(254), nullable=False, unique=True)
+
+    events = relationship("TallyEvent", back_populates="user")
+
+
 class TallyEvent(Base):
     """Represents a single coffee consumption event."""
 
@@ -31,11 +43,13 @@ class TallyEvent(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     list_id = Column(Integer, ForeignKey("lists.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     coffee_type = Column(String(50), nullable=False)
     timestamp = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     # Relationship to the parent List
-    list = relationship("List", foreign_keys=[list_id], lazy="selectin")
+    list = relationship("List", back_populates="events", foreign_keys=[list_id], lazy="selectin")
+    user = relationship("User", back_populates="events", lazy="selectin")
 
 
 class List(Base):
@@ -46,5 +60,9 @@ class List(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     name = Column(String(100), nullable=False, unique=True)
 
-    # Relationship to tally events - no backref since TallyEvent.list uses lazy="selectin"
-    # Access events via query or session.query(TallyEvent).filter_by(list_id=self.id)
+    events = relationship(
+        "TallyEvent",
+        back_populates="list",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
